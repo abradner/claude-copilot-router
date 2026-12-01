@@ -24,6 +24,7 @@ CCR_SONNET=claude-sonnet-5.5
 CCR_OPUS=claude-opus-5.5
 CCR_HAIKU=claude-haiku-5.5
 CCR_MAIN=sonnet
+CCR_EXTRAS=""     # other Copilot models: space-separated ID or ID@responses
 
 # Read router.conf as data (KEY=VALUE lines, known keys only), never as code.
 ccr_load_conf() {
@@ -33,7 +34,7 @@ ccr_load_conf() {
     [[ $line == \#* || -z $line ]] && continue
     k="${line%%=*}"; v="${line#*=}"
     case $k in
-      CCR_PORT|CCR_PROFILE|CCR_ALIAS|CCR_SONNET|CCR_OPUS|CCR_HAIKU|CCR_MAIN) typeset -g "$k=$v" ;;
+      CCR_PORT|CCR_PROFILE|CCR_ALIAS|CCR_SONNET|CCR_OPUS|CCR_HAIKU|CCR_MAIN|CCR_EXTRAS) typeset -g "$k=$v" ;;
       *) echo "warning: ignoring unknown key in $CCR_CONF: $k" >&2 ;;
     esac
   done < "$CCR_CONF"
@@ -43,6 +44,8 @@ ccr_save_conf() {
   local k
   { echo "# claude-copilot-router settings (not secret). Change with install.sh flags."
     for k in CCR_PORT CCR_PROFILE CCR_ALIAS CCR_SONNET CCR_OPUS CCR_HAIKU CCR_MAIN; do print -r -- "$k=${(P)k}"; done
+    # only when used, so a conf without extras is unchanged and an older checkout reads it quietly
+    [ -z "$CCR_EXTRAS" ] || print -r -- "CCR_EXTRAS=$CCR_EXTRAS"
   } > "$CCR_CONF"   # install.sh checked it is not a link
 }
 
@@ -59,6 +62,39 @@ ccr_validate() {
     [[ $m =~ '^claude-[a-z0-9.-]+$' ]] || die "model ids must look like claude-<name>: $m$hint"
   done
   [[ $CCR_MAIN == (sonnet|opus|haiku) ]] || die "--main must be sonnet, opus or haiku: $CCR_MAIN$hint"
+  ccr_validate_extras
+}
+
+# Extra models: any Copilot id, served under that id. LiteLLM sends every id containing "claude" to
+# Copilot's native endpoint and translates the rest, so a lookalike such as my-claude is refused.
+ccr_validate_extras() {
+  local hint="$(ccr_conf_hint)" e id n LC_ALL=C
+  local -A seen
+  for id in "$CCR_SONNET" "$CCR_OPUS" "$CCR_HAIKU"; do seen[$(ccr_cc_name "$id")]=1; done
+  for e in ${=CCR_EXTRAS}; do
+    id="${e%@responses}"
+    [[ $id =~ '^[a-z][a-z0-9._-]{0,63}$' ]] \
+      || die "bad extra model: $e (want a Copilot id from ./models.sh, optionally ID@responses)$hint"
+    if [[ $id == *claude* ]]; then
+      [[ $id =~ '^claude-[a-z0-9.-]+$' ]] || die "extra model ids containing claude must look like claude-<name>: $id$hint"
+      [ "$id" = "$e" ] || die "@responses is not for Claude models (they use Copilot's own /v1/messages): $e$hint"
+    fi
+    n="$(ccr_extra_name "$id")"
+    (( ! ${+seen[$n]} )) || die "model $id is configured twice (as $n)$hint"
+    seen[$n]=1
+  done
+}
+
+# The name the proxy serves an extra under: Claude ids as for the slots, anything else verbatim.
+ccr_extra_name() { if [[ $1 == claude-* ]]; then ccr_cc_name "$1"; else print -r -- "$1"; fi }
+
+# Add an extra to CCR_EXTRAS; one already there with the same id is replaced (its route may change).
+ccr_add_extra() {
+  local e; local -a keep
+  [[ $1 != *[[:space:]]* && -n $1 ]] || die "bad extra model: '$1'"
+  for e in ${=CCR_EXTRAS}; do [ "${e%%@*}" = "${1%%@*}" ] || keep+=("$e"); done
+  keep+=("$1")
+  CCR_EXTRAS="${(j: :)keep}"
 }
 
 # The checks uninstall needs too: profile and router home are paths we may delete.

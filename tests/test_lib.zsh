@@ -41,6 +41,29 @@ check "bad model refused"              '! lib "CCR_SONNET=gpt-4o; ccr_validate"'
 check "bad main refused"               '! lib "CCR_MAIN=big; ccr_validate"'
 check "cc_name maps dots"              '[ "$(source $repo/lib/common.sh; ccr_cc_name claude-opus-5.5)" = claude-opus-5-5 ]'
 
+# extra models
+ext() { lib "CCR_EXTRAS='$1'; ccr_validate"; }
+check "extra accepted"                 'ext vendor-x_1.2'
+check "extra @responses accepted"      'ext "vendor-a vendor-b@responses"'
+check "Claude extra accepted"          'ext claude-other-9.1'
+check "longest extra id accepted"      'ext $(printf "a%.0s" {1..64})'
+check "too long extra id refused"      '! ext $(printf "a%.0s" {1..65})'
+for b in Vendor 9vendor vendor/x 'vendor:x' 'vendor"' 'vendor$x' '../x' 'vendör' @responses; do
+  check "bad extra id refused: $b"     '! ext "$b"'
+done
+for b in vendor@messages vendor@chat vendor@responses@responses vendor@; do
+  check "bad extra route refused: $b"  '! ext "$b"'
+done
+check "claude lookalike refused"       '! ext my-claude-1'
+check "claude_x extra refused"         '! ext claude_x'
+check "Claude extra @responses refused" '! ext claude-other@responses'
+check "extra same as a slot refused"   '! ext claude-opus-5-5'
+check "extra twice refused"            '! ext "vendor-a vendor-a@responses"'
+check "dots and dashes stay distinct"  'ext "vendor-a.1 vendor-a-1"'
+check "extra id mapping"               '[ "$(source $repo/lib/common.sh; ccr_extra_name claude-a.1; ccr_extra_name vendor-a.1)" = "$(printf "claude-a-1\nvendor-a.1")" ]'
+check "re-adding an extra changes its route" '[ "$(source $repo/lib/common.sh; CCR_EXTRAS="a b"; ccr_add_extra a@responses; echo $CCR_EXTRAS)" = "b a@responses" ]'
+check "extra with whitespace refused"  '! lib "ccr_add_extra \"a b\""'
+
 # router.conf is data, not code
 conf="$HOME/.config/claude-copilot-router"; mkdir -p "$conf"
 print -r -- 'CCR_PORT=5151
@@ -200,6 +223,22 @@ check "e2e: adopted settings restored" 'python3 -I -c "import json,sys; sys.exit
 print -r -- '{"theme":"d"}' > "$HOME/.claude/settings.json"
 e2e "$repo/install.sh" --profile "$HOME/p3"
 check "e2e: p3 installed"              '[ "$(<$HOME/p3/.claude-copilot-router)" = created ]'
+check "e2e: no extras, no conf line"   '! grep -q CCR_EXTRAS "$conf/router.conf"'
+cp -- "$conf/config.yaml" "$T/plain.yaml"
+e2e "$repo/install.sh" --profile "$HOME/p3" --extra vendor-a.1 --extra vendor-b@responses
+check "e2e: extras saved and served"   'grep -qx "CCR_EXTRAS=vendor-a.1 vendor-b@responses" "$conf/router.conf" && grep -q "github_copilot/vendor-a.1" "$conf/config.yaml"'
+check "e2e: extras leave the slots alone" 'grep -q "\"ANTHROPIC_MODEL\": \"claude-sonnet-5-5\"" "$HOME/p3/settings.json" && ! grep -q vendor "$HOME/p3/settings.json"'
+cp -- "$conf/config.yaml" "$T/extras.yaml"
+e2e "$repo/install.sh" --profile "$HOME/p3"
+check "e2e: extras survive a rerun"    'cmp -s "$conf/config.yaml" "$T/extras.yaml"'
+e2eout "$repo/install.sh" --profile "$HOME/p3" --extra vendor@messages
+check "e2e: bad extra changes nothing" '[ $rc -ne 0 ] && [[ $out == *"bad extra model"* ]] && cmp -s "$conf/config.yaml" "$T/extras.yaml" && ! grep -q messages "$conf/router.conf"'
+e2eout "$repo/smoke.sh" vendor-z
+check "e2e: smoke refuses an unknown extra" '[ $rc -ne 0 ] && [[ $out == *"not a configured extra"* ]]'
+e2e "$repo/install.sh" --profile "$HOME/p3" --extra vendor-c --no-extras
+check "e2e: --no-extras clears saved ones" 'grep -qx "CCR_EXTRAS=vendor-c" "$conf/router.conf"'
+e2e "$repo/install.sh" --profile "$HOME/p3" --no-extras
+check "e2e: without extras, as before" 'cmp -s "$conf/config.yaml" "$T/plain.yaml" && ! grep -q CCR_EXTRAS "$conf/router.conf"'
 ln -s "$HOME/.claude/settings.json" "$HOME/p3/s.tmp"; mv "$HOME/p3/s.tmp" "$HOME/p3/settings.json"
 e2eout "$repo/install.sh" --profile "$HOME/p3" --sonnet claude-other
 check "e2e: settings link refused"     '[ $rc -ne 0 ] && [[ $out == *"is a symlink"* ]] && [ -L "$HOME/p3/settings.json" ]'
