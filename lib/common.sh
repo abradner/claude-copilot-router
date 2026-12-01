@@ -25,6 +25,7 @@ CCR_OPUS=claude-opus-5.5
 CCR_HAIKU=claude-haiku-5.5
 CCR_MAIN=sonnet
 CCR_EXTRAS=""     # other Copilot models: space-separated ID or ID@responses
+CCR_FORWARD=0    # 1: forward Claude Code's headers to Copilot for the Claude models
 
 # Read router.conf as data (KEY=VALUE lines, known keys only), never as code.
 ccr_load_conf() {
@@ -34,7 +35,7 @@ ccr_load_conf() {
     [[ $line == \#* || -z $line ]] && continue
     k="${line%%=*}"; v="${line#*=}"
     case $k in
-      CCR_PORT|CCR_PROFILE|CCR_ALIAS|CCR_SONNET|CCR_OPUS|CCR_HAIKU|CCR_MAIN|CCR_EXTRAS) typeset -g "$k=$v" ;;
+      CCR_PORT|CCR_PROFILE|CCR_ALIAS|CCR_SONNET|CCR_OPUS|CCR_HAIKU|CCR_MAIN|CCR_EXTRAS|CCR_FORWARD) typeset -g "$k=$v" ;;
       *) echo "warning: ignoring unknown key in $CCR_CONF: $k" >&2 ;;
     esac
   done < "$CCR_CONF"
@@ -46,6 +47,7 @@ ccr_save_conf() {
     for k in CCR_PORT CCR_PROFILE CCR_ALIAS CCR_SONNET CCR_OPUS CCR_HAIKU CCR_MAIN; do print -r -- "$k=${(P)k}"; done
     # only when used, so a conf without extras is unchanged and an older checkout reads it quietly
     [ -z "$CCR_EXTRAS" ] || print -r -- "CCR_EXTRAS=$CCR_EXTRAS"
+    [ "$CCR_FORWARD" = 0 ] || print -r -- "CCR_FORWARD=$CCR_FORWARD"
   } > "$CCR_CONF"   # install.sh checked it is not a link
 }
 
@@ -62,6 +64,7 @@ ccr_validate() {
     [[ $m =~ '^claude-[a-z0-9.-]+$' ]] || die "model ids must look like claude-<name>: $m$hint"
   done
   [[ $CCR_MAIN == (sonnet|opus|haiku) ]] || die "--main must be sonnet, opus or haiku: $CCR_MAIN$hint"
+  [[ $CCR_FORWARD == (0|1) ]] || die "CCR_FORWARD must be 0 or 1: $CCR_FORWARD$hint"
   ccr_validate_extras
 }
 

@@ -66,6 +66,7 @@ check "extra twice refused"            '! ext "vendor-a vendor-a@responses"'
 check "dots and dashes stay distinct"  'ext "vendor-a.1 vendor-a-1"'
 check "extra id mapping"               '[ "$(source $repo/lib/common.sh; ccr_extra_name claude-a.1; ccr_extra_name vendor-a.1)" = "$(printf "claude-a-1\nvendor-a.1")" ]'
 check "re-adding an extra changes its route" '[ "$(source $repo/lib/common.sh; CCR_EXTRAS="a b"; ccr_add_extra a@responses; echo $CCR_EXTRAS)" = "b a@responses" ]'
+check "bad forward setting refused"    '! lib "CCR_FORWARD=yes; ccr_validate"'
 check "extra with whitespace refused"  '! lib "ccr_add_extra \"a b\""'
 
 # router.conf is data, not code
@@ -235,6 +236,10 @@ check "e2e: extras leave the slots alone" 'grep -q "\"ANTHROPIC_MODEL\": \"claud
 cp -- "$conf/config.yaml" "$T/extras.yaml"
 e2e "$repo/install.sh" --profile "$HOME/p3"
 check "e2e: extras survive a rerun"    'cmp -s "$conf/config.yaml" "$T/extras.yaml"'
+e2e "$repo/install.sh" --profile "$HOME/p3" --forward-headers
+check "e2e: forwarding saved and set"  'grep -qx CCR_FORWARD=1 "$conf/router.conf" && grep -q forward_client_headers "$conf/config.yaml" && grep -q vendor-a.1 "$conf/config.yaml"'
+e2e "$repo/install.sh" --profile "$HOME/p3" --no-forward-headers
+check "e2e: forwarding off again"      'cmp -s "$conf/config.yaml" "$T/extras.yaml" && ! grep -q CCR_FORWARD "$conf/router.conf"'
 e2eout "$repo/install.sh" --profile "$HOME/p3" --extra vendor@messages
 check "e2e: bad extra changes nothing" '[ $rc -ne 0 ] && [[ $out == *"bad extra model"* ]] && cmp -s "$conf/config.yaml" "$T/extras.yaml" && ! grep -q messages "$conf/router.conf"'
 e2eout "$repo/smoke.sh" vendor-z

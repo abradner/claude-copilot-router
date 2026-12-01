@@ -3,12 +3,13 @@
 #
 #   ./install.sh [--port N] [--profile DIR] [--alias NAME]
 #                [--sonnet ID] [--opus ID] [--haiku ID] [--main sonnet|opus|haiku]
-#                [--extra ID]... [--no-extras]
+#                [--extra ID]... [--no-extras] [--forward-headers | --no-forward-headers]
 #                [--link-from DIR [--no-hooks]] [--unlink] [--adopt]
 #
 # Model ids are Copilot ids (see ./models.sh), e.g. claude-sonnet-5.5.
 # --extra ID also serves another Copilot model (repeatable; ID@responses picks that endpoint); the Claude
 # slots don't change. --no-extras clears the saved ones first.
+# --forward-headers sends Claude Code's own headers on to Copilot for Claude models (see the README).
 # --link-from ~/.claude shares an existing Claude Code setup: links skills/ and CLAUDE.md,
 # copies hooks, statusLine and outputStyle. --unlink undoes exactly that.
 # --adopt uses an existing Claude Code config dir (with .claude.json) as --profile; uninstall then removes only
@@ -32,11 +33,13 @@ while (( $# )); do
     --main) CCR_MAIN="${2:?}"; shift ;;
     --extra) extras+=("${2:?}"); shift ;;
     --no-extras) CCR_EXTRAS="" ;;
+    --forward-headers) CCR_FORWARD=1 ;;
+    --no-forward-headers) CCR_FORWARD=0 ;;
     --link-from) link_from="${2:?}"; shift ;;
     --no-hooks) no_hooks=--no-hooks ;;
     --unlink) unlink=1 ;;
     --adopt) adopt=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
   shift
@@ -111,7 +114,7 @@ printf 'x-api-key: %s\n' "$key" > "$CCR_HDR"; unset key
 chmod 600 "$CCR_HDR"
 
 echo "==> proxy config and profile $CCR_PROFILE"
-"$py" -I "$CCR_LIB/settings_merge.py" config "$CCR_HOME/config.yaml" "$CCR_SONNET" "$CCR_OPUS" "$CCR_HAIKU" ${=CCR_EXTRAS}
+"$py" -I "$CCR_LIB/settings_merge.py" config "$CCR_HOME/config.yaml" "$CCR_SONNET" "$CCR_OPUS" "$CCR_HAIKU" "$CCR_FORWARD" ${=CCR_EXTRAS}
 mkdir -p "$CCR_PROFILE"
 # Recheck right before the marker exists, so an aborted install never leaves a marker
 # without the state uninstall needs.
