@@ -22,8 +22,10 @@ fi
 max=64; tmax=256; sys=""
 [ -n "$extra" ] && { max=1500; tmax=1500; sys='"system":"You are a terse test assistant. End every text answer with the word ZEBRA.",'; }
 pass=0; fail=0
-ok()  { echo "PASS $1"; pass=$((pass+1)); }
-bad() { echo "FAIL $1"; fail=$((fail+1)); }
+# Answers are untrusted text: print them raw, on one line, without control characters.
+show() { print -r -- "${1//[[:cntrl:]]/ }"; }
+ok()  { show "PASS $1"; pass=$((pass+1)); }
+bad() { show "FAIL $1"; fail=$((fail+1)); }
 post() { curl -q -sS --noproxy '*' --max-time 120 "$url/v1/messages" -H @"$CCR_HDR" \
   -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' "$@"; }
 
@@ -32,8 +34,8 @@ if [ "$code" = 401 ]; then ok "auth enforced (no key -> 401)"; else bad "proxy a
 
 resp="$(post -D - -d "{\"model\":\"$model\",\"max_tokens\":$max,${sys}\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: pong\"}]}")"
 if print -r -- "$resp" | grep -q '"type": *"message"'; then ok "hello"; else bad "hello: $(print -r -- "$resp" | tail -1)"; fi
-echo "  body model: $(print -r -- "$resp" | sed -n 's/.*"model": *"\([^"]*\)".*/\1/p' | head -1)"
-print -r -- "$resp" | grep -i '^x-litellm-model' | sed 's/^/  /'
+show "  body model: $(print -r -- "$resp" | sed -n 's/.*"model": *"\([^"]*\)".*/\1/p' | head -1)"
+print -r -- "$resp" | grep -i '^x-litellm-model' | LC_ALL=C tr -d '\000-\011\013-\037\177' | sed 's/^/  /'
 
 sout="$(post -N -d "{\"model\":\"$model\",\"max_tokens\":$max,${sys}\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Count 1 to 5\"}]}")"
 if print -r -- "$sout" | grep -q 'message_start' && print -r -- "$sout" | grep -q 'message_stop'; then ok "streaming"; else bad "streaming: $(print -r -- "$sout" | head -5)"; fi
@@ -43,7 +45,7 @@ if print -r -- "$tout" | grep -q '"stop_reason": *"tool_use"'; then ok "tool use
 
 if [ -n "$extra" ]; then
   mk() { "$py" -I "$CCR_LIB/smoke_extra.py" "$@"; }
-  if print -r -- "$resp" | grep -q ZEBRA; then ok "system prompt followed"; else bad "system prompt: no ZEBRA in the hello"; fi
+  if print -r -- "${resp##*$'\r\n\r\n'}" | mk has-text ZEBRA; then ok "system prompt followed"; else bad "system prompt: no ZEBRA in the hello"; fi
 
   if rbody="$(print -r -- "$tout" | mk round-trip "$model")"; then
     rout="$(print -r -- "$rbody" | post --data-binary @-)"

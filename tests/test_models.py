@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import list_models as lm  # noqa: E402
@@ -40,8 +42,34 @@ class ListTests(unittest.TestCase):
         self.assertIn("can't be used", lm.advice(model("a"), lm.RESPONSES))
         self.assertIn("unexpected id", lm.advice(model("A b"), lm.CHAT))
 
-    def test_sparse_entries_do_not_crash(self):
-        lm.report([{"id": "a", "policy": None, "capabilities": None, "supported_endpoints": None}], lambda _: lm.CHAT)
+    def test_malformed_entries_do_not_crash(self):
+        odd = [{"id": "a", "policy": None, "capabilities": None, "supported_endpoints": None},
+               {"id": "b", "policy": "enabled", "capabilities": {"limits": 5}, "supported_endpoints": [None]},
+               {"id": None}, {}, None, "x", model("claude-a")]
+        out = "\n".join(lm.report(lm.usable(odd), lambda _: lm.CHAT))
+        self.assertIn("claude-a", out)
+        self.assertEqual(lm.usable(None), [])
+
+    def test_no_control_characters_reach_the_terminal(self):
+        out = lm.report([model("a\x1b[2J"), model("claude-a", state="\x1b[1A\x1b[2Kenabled")], lambda _: lm.CHAT)
+        self.assertNotIn("\x1b", "".join(out))
+
+    def test_claude_lookalikes_are_marked(self):
+        self.assertIn("can't be used", lm.report([model("my-claude-1")], None)[1])
+        self.assertIn("can't be used", lm.advice(model("my-claude-1"), lm.CHAT))
+
+    def test_id_length_matches_the_installer(self):
+        self.assertTrue(lm.EXTRA_ID.fullmatch("a" * 64))
+        self.assertFalse(lm.EXTRA_ID.fullmatch("a" * 65))
+
+    def test_route_follows_litellms_mode(self):
+        fake = types.ModuleType("litellm.responses.bridge_check")
+        fake.responses_api_bridge_check = lambda model, custom_llm_provider: ({"mode": model}, model)
+        with mock.patch.dict(sys.modules, {"litellm": types.ModuleType("litellm"),
+                                           "litellm.responses": types.ModuleType("litellm.responses"),
+                                           "litellm.responses.bridge_check": fake}):
+            self.assertEqual(lm.litellm_route("responses"), lm.RESPONSES)
+            self.assertEqual(lm.litellm_route("chat"), lm.CHAT)
 
     def test_warnings(self):
         got = lm.warnings([model("claude-a"), model("b", state="disabled")], ["claude-a", "b@responses", "gone"])

@@ -100,7 +100,7 @@ on the next run. (All router state lives under `$XDG_CONFIG_HOME/claude-copilot-
 | `--sonnet` / `--opus` / `--haiku ID` | `claude-*-5.5` | Copilot model ids from `./models.sh` |
 | `--main sonnet\|opus\|haiku` | `sonnet` | model Claude Code starts on |
 | `--extra ID` | none | also serve another Copilot model, [below](#other-models-experimental). Repeatable; added to the saved ones |
-| `--no-extras` | | drop the saved extras (those passed on the same command line are kept) |
+| `--no-extras` | | drop the saved extras (those passed on the same command line are kept, so to remove one: `--no-extras --extra` each one to keep) |
 | `--link-from DIR` | | share an existing setup, below |
 | `--no-hooks` | | with `--link-from`: link only, don't copy hooks (ignored otherwise) |
 | `--unlink` | | undo `--link-from` |
@@ -137,7 +137,7 @@ CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000 claude-copilot --model some-model
 
 - **How it works:** LiteLLM translates Claude Code's requests to Copilot's `/chat/completions`, or to
   `/responses` for models it knows need that. `ID@responses` asks for `/responses`. There is no way to force the
-  other direction. Claude ids go to `/v1/messages` untranslated and take no `@`.
+  other direction. Claude ids go to `/v1/messages` and take no `@`.
 - **Context:** recent Claude Code releases assume an unknown model has a 1M-token window, far above what most
   Copilot models allow, and would compact too late. Set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (100000 or more) below the
   `ctx=` limit for that launch, as above; a model with less than that isn't a good fit.
@@ -177,7 +177,9 @@ started outside it (cron, launchd) still use your normal profile and account.
 
 ## What works and what doesn't
 
-- Claude models: streaming, tool use and effort go to Copilot's native `/v1/messages`. The proxy does **not**
+- Claude models: streaming, tool use and effort go to Copilot's native `/v1/messages`. Thinking and
+  effort survive only for Claude ids the pinned LiteLLM knows; for one it doesn't, it drops them and says so in its
+  log. The proxy does **not**
   forward Claude Code's own `anthropic-beta` header; it sends only the beta values LiteLLM infers from the request.
 - **WebSearch** doesn't work (Copilot doesn't run server-side web search). WebFetch does.
 - **Auto mode** works, with Claude Code's own classifier requests: they go through the proxy and

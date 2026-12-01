@@ -1,7 +1,7 @@
 # Sourced by every script. No secrets here.
 # Paths and settings. Non-secret overrides live in $CCR_HOME/router.conf (written by install.sh).
 
-die() { echo "error: $*" >&2; exit 1; }
+die() { print -r -- "error: ${*//[[:cntrl:]]/ }" >&2; exit 1; }   # shown as it is: no escapes, one line
 
 # Every path below is compared and deleted in canonical form (symlinks and .. resolved).
 [[ ${HOME:-} == /?* && -d $HOME ]] || die "HOME must be an existing absolute directory: '${HOME:-}'"
@@ -68,7 +68,7 @@ ccr_validate() {
 # Extra models: any Copilot id, served under that id. LiteLLM sends every id containing "claude" to
 # Copilot's native endpoint and translates the rest, so a lookalike such as my-claude is refused.
 ccr_validate_extras() {
-  local hint="$(ccr_conf_hint)" e id n LC_ALL=C
+  local hint=" (./install.sh --no-extras drops the saved extras)" e id n LC_ALL=C
   local -A seen
   for id in "$CCR_SONNET" "$CCR_OPUS" "$CCR_HAIKU"; do seen[$(ccr_cc_name "$id")]=1; done
   for e in ${=CCR_EXTRAS}; do
