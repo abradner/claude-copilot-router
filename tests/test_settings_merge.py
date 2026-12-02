@@ -269,5 +269,54 @@ class MergeTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+class ConfigExtrasTests(unittest.TestCase):
+    # What the version before --extra wrote for the default models.
+    DEFAULT = """# Written by claude-copilot-router install.sh; change models with install.sh flags.
+model_list:
+  - model_name: claude-sonnet-5-5
+    litellm_params:
+      model: github_copilot/claude-sonnet-5.5
+  - model_name: claude-opus-5-5
+    litellm_params:
+      model: github_copilot/claude-opus-5.5
+  - model_name: claude-haiku-5-5
+    litellm_params:
+      model: github_copilot/claude-haiku-5.5
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+litellm_settings:
+  drop_params: false
+"""
+
+    def config(self, *extras):
+        d = tempfile.mkdtemp(prefix="ccr-test.")
+        self.addCleanup(shutil.rmtree, d)
+        dest = os.path.join(d, "config.yaml")
+        sm.config(dest, *MODELS, *extras)
+        with open(dest) as f:
+            return f.read()
+
+    def test_no_extras_is_byte_identical_to_before(self):
+        self.assertEqual(self.config(), self.DEFAULT)
+
+    def test_extras_only_add_to_the_default(self):
+        got = self.config("vendor-x.1", "true@responses")
+        added = ('  - model_name: "vendor-x.1"\n    litellm_params:\n'
+                 '      model: "github_copilot/vendor-x.1"\n      drop_params: true\n'
+                 '  - model_name: "true"\n    litellm_params:\n'
+                 '      model: "github_copilot/true"\n      drop_params: true\n'
+                 '    model_info:\n      mode: "responses"\n')
+        self.assertIn(added, got)
+        self.assertEqual(got.replace(added, ""),
+                         self.DEFAULT + "  disable_copilot_system_to_assistant: true\n")
+
+    def test_claude_extra_is_served_like_a_slot(self):
+        got = self.config("claude-other-9.1")
+        self.assertIn('model_name: "claude-other-9-1"', got)
+        self.assertIn('model: "github_copilot/claude-other-9.1"', got)
+        self.assertNotIn("drop_params: true", got)
+        self.assertNotIn("disable_copilot_system_to_assistant", got)
+
+
 if __name__ == "__main__":
     unittest.main()

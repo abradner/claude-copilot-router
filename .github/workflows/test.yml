@@ -17,6 +17,8 @@ jobs:
         run: for f in *.sh lib/common.sh tests/*.zsh; do zsh -n "$f"; done
       - name: settings merge unit tests
         run: python3 -I tests/test_settings_merge.py -v
+      - name: model listing and smoke helper tests
+        run: python3 -I tests/test_models.py -v
       - name: lib and installer checks
         run: zsh -f tests/test_lib.zsh
       - name: lock file is fully hashed

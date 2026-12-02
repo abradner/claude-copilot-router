@@ -14,7 +14,8 @@ the proxy key is referenced by path only (apiKeyHelper reads it at run time).
 
 Files the router writes are never symlinks: it refuses rather than write through a link, so a
 profile's settings.json linked to ~/.claude/settings.json can never change the main profile.
-  config  DEST SONNET OPUS HAIKU                    write the LiteLLM proxy config.yaml
+  config  DEST SONNET OPUS HAIKU [EXTRA...]         write the LiteLLM proxy config.yaml; EXTRA is
+                                                    a Copilot id or ID@responses
   share   SRC DEST STATE                            copy hooks/statusLine/outputStyle from SRC
                                                     (SRC is only read, never modified)
   unshare DEST STATE                                undo `share`, restoring earlier values
@@ -35,10 +36,10 @@ BLANKED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN
 LEGACY_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
               "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") + BLANKED
-# Auto mode's server-side checks need an upstream that accepts the request's `safeguards` field
-# and returns `safeguard_results`; Copilot does not. Without this, Claude Code shows a notice that
-# holds the first checked action, then falls back to its own classifier requests anyway (they go
-# through the proxy, so they use Copilot quota either way).
+# Auto mode's server-side checks need an upstream that accepts the request's `safeguards` field with
+# its beta header and returns `safeguard_results`; that doesn't work through this router. Without
+# this, Claude Code shows a notice that holds the first checked action, then falls back to its own
+# classifier requests anyway (they go through the proxy, so they use Copilot quota either way).
 ROUTER_ENV = LEGACY_ENV + ("CLAUDE_CODE_AUTO_MODE_SERVER",)
 
 
@@ -193,17 +194,37 @@ def unkit(dest, state, keypath, url):
         save(dest, s)
 
 
-def config(dest, sonnet, opus, haiku):
+def config(dest, sonnet, opus, haiku, *extras):
     lines = ["# Written by claude-copilot-router install.sh; change models with install.sh flags.",
              "model_list:"]
     for cid in dict.fromkeys((sonnet, opus, haiku)):
         lines += [f"  - model_name: {cc_name(cid)}",
                   "    litellm_params:",
                   f"      model: github_copilot/{cid}"]
+    translated = False
+    for extra in extras:
+        cid, _, route = extra.partition("@")
+        if cid.startswith("claude-"):
+            lines += [f"  - model_name: {json.dumps(cc_name(cid))}",
+                      "    litellm_params:",
+                      f"      model: {json.dumps('github_copilot/' + cid)}"]
+            continue
+        # LiteLLM translates these. drop_params: some refuse Claude Code's effort setting with a 400.
+        translated = True
+        lines += [f"  - model_name: {json.dumps(cid)}",
+                  "    litellm_params:",
+                  f"      model: {json.dumps('github_copilot/' + cid)}",
+                  "      drop_params: true"]
+        if route:
+            lines += ["    model_info:", f"      mode: {json.dumps(route)}"]
     lines += ["general_settings:",
               "  master_key: os.environ/LITELLM_MASTER_KEY",
               "litellm_settings:",
-              "  drop_params: false", ""]
+              "  drop_params: false"]
+    if translated:
+        # Otherwise LiteLLM turns the system prompt into an assistant message for these models.
+        lines.append("  disable_copilot_system_to_assistant: true")
+    lines.append("")
     write_atomic(dest, "\n".join(lines))
 
 

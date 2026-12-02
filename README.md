@@ -56,8 +56,9 @@ signed in to the account with the Copilot seat, enter the code within a minute, 
 ./models.sh
 ```
 
-Lists the Claude ids your seat may use, with context and output limits. If they differ from the
-defaults (`claude-sonnet-5.5`, `claude-opus-5.5`, `claude-haiku-5.5`), set them:
+Lists what your seat offers, with context and output limits: Claude ids first, then other models
+([below](#other-models-experimental)). It warns if a configured model is disabled or not listed. If the Claude ids
+differ from the defaults (`claude-sonnet-5.5`, `claude-opus-5.5`, `claude-haiku-5.5`), set them:
 
 ```bash
 ./install.sh --sonnet claude-sonnet-5.5 --opus claude-opus-5.5 --haiku claude-haiku-5.5
@@ -82,7 +83,7 @@ exec zsh && claude-copilot
 ```
 
 `smoke.sh` checks that the proxy refuses a request without the key, then a hello, streaming and
-tool use, and prints which model answered. In Claude Code, `/status` should show base URL
+tool use, and prints which model answered. `./smoke.sh ID` checks another configured model. In Claude Code, `/status` should show base URL
 `http://127.0.0.1:4141` and auth source `apiKeyHelper`. Plain `claude` is unchanged.
 
 ## Options
@@ -98,6 +99,8 @@ on the next run. (All router state lives under `$XDG_CONFIG_HOME/claude-copilot-
 | `--alias NAME` | `claude-copilot` | shell alias that starts Claude Code with this profile (not `claude`) |
 | `--sonnet` / `--opus` / `--haiku ID` | `claude-*-5.5` | Copilot model ids from `./models.sh` |
 | `--main sonnet\|opus\|haiku` | `sonnet` | model Claude Code starts on |
+| `--extra ID` | none | also serve another Copilot model, [below](#other-models-experimental). Repeatable; added to the saved ones |
+| `--no-extras` | | drop the saved extras (those passed on the same command line are kept, so to remove one: `--no-extras --extra` each one to keep) |
 | `--link-from DIR` | | share an existing setup, below |
 | `--no-hooks` | | with `--link-from`: link only, don't copy hooks (ignored otherwise) |
 | `--unlink` | | undo `--link-from` |
@@ -108,6 +111,41 @@ Re-running `./install.sh` is safe: it rewrites only the keys it owns in the prof
 The first run saves what those keys held, for uninstall to restore. If the profile's
 `settings.json` is a symlink or not valid JSON, the installer stops before changing anything: it never
 writes through a link, so it cannot change the file a link points at (say `~/.claude/settings.json`).
+
+## Other models (experimental)
+
+The three Claude slots are unchanged by this, and nothing uses another model unless you ask for it by id.
+Anthropic does not support running Claude Code on non-Claude models through any gateway. If your
+organisation's approval covers Claude only, check before adding others. The router can't switch on a model
+your organisation has switched off.
+
+`./models.sh` prints the argument for each model it can serve:
+
+```bash
+./install.sh --extra some-model --extra other-model@responses
+```
+
+Restart `./run.sh`, then check it (6 short requests) and use it:
+
+```bash
+./smoke.sh some-model
+```
+
+```bash
+CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000 claude-copilot --model some-model
+```
+
+- **How it works:** LiteLLM translates Claude Code's requests to Copilot's `/chat/completions`, or to
+  `/responses` for models it knows need that. `ID@responses` asks for `/responses`. There is no way to force the
+  other direction. Claude ids go to `/v1/messages` and take no `@`.
+- **Context:** recent Claude Code releases assume an unknown model has a 1M-token window, far above what most
+  Copilot models allow, and would compact too late. Set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (100000 or more) below the
+  `ctx=` limit for that launch, as above; a model with less than that isn't a good fit.
+- **Lost in translation:** beta headers are not sent; parameters a model's translation refuses are dropped
+  silently (`drop_params`, for example effort on some models); prompt caching may not apply. WebSearch doesn't work.
+- **Auto mode** is documented for Claude models only. Start in Manual mode with these.
+- **Not tested:** Claude Code sessions on these models, subagents with a non-Claude `model:`, long contexts and
+  high effort, and replaying a model's own reasoning. `smoke.sh` covers short requests only.
 
 ## Your normal Claude Code setup and this one
 
@@ -139,12 +177,15 @@ started outside it (cron, launchd) still use your normal profile and account.
 
 ## What works and what doesn't
 
-- Streaming, tool use, effort and the beta headers Claude Code sends: forwarded unchanged to
-  Copilot's native `/v1/messages`.
+- Claude models: streaming, tool use and effort go to Copilot's native `/v1/messages`. Thinking and
+  effort survive only for Claude ids the pinned LiteLLM knows; for one it doesn't, it drops them and says so in its
+  log. The proxy does **not**
+  forward Claude Code's own `anthropic-beta` header; it sends only the beta values LiteLLM infers from the request.
 - **WebSearch** doesn't work (Copilot doesn't run server-side web search). WebFetch does.
 - **Auto mode** works, with Claude Code's own classifier requests: they go through the proxy and
-  use Copilot quota. Its no-charge server-side checks need an upstream that handles Anthropic's
-  `safeguards` request field, which Copilot doesn't, so the profile sets
+  use Copilot quota. Its no-charge server-side checks need an upstream that accepts Anthropic's
+  `safeguards` request field together with its beta header. They don't work through this router (the header isn't
+  forwarded; whether Copilot would accept the pair is untested), so the profile sets
   `CLAUDE_CODE_AUTO_MODE_SERVER=0`. That also stops the "this session isn't eligible" notice,
   which otherwise holds the first checked action until you press Enter. Claude Code calls the
   variable temporary; if a release drops it, expect the notice back.
@@ -175,7 +216,7 @@ started outside it (cron, launchd) still use your normal profile and account.
 | Symptom | Fix |
 |---|---|
 | `400` naming a beta, `context_management`, `strict` or `output_config` | update Claude Code; else add `"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"` to the profile's `settings.json` `env` |
-| `400` model not supported | wrong id or not enabled for your seat: `./models.sh`, then `./install.sh --sonnet …` |
+| `400` model not supported | wrong id or not enabled for your seat: `./models.sh`, then `./install.sh --sonnet …`. For an extra model, try `--extra ID@responses` |
 | `401` from the proxy | `./run.sh` isn't running, or the key changed: rerun `./install.sh` |
 | `401`/`403` from Copilot | no seat, SSO not authorized or token revoked: `rm ~/.config/claude-copilot-router/tokens/*`, `./login.sh` |
 | `port … already in use` | `lsof -nP -iTCP:4141 -sTCP:LISTEN` (use your port), or reinstall with `--port` |
@@ -214,7 +255,7 @@ that use that app).
 ## Tests
 
 ```bash
-python3 -I tests/test_settings_merge.py && zsh -f tests/test_lib.zsh
+python3 -I tests/test_settings_merge.py && python3 -I tests/test_models.py && zsh -f tests/test_lib.zsh
 ```
 
 No network, uv or GitHub needed. CI runs them on macOS.

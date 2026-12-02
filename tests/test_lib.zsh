@@ -41,6 +41,33 @@ check "bad model refused"              '! lib "CCR_SONNET=gpt-4o; ccr_validate"'
 check "bad main refused"               '! lib "CCR_MAIN=big; ccr_validate"'
 check "cc_name maps dots"              '[ "$(source $repo/lib/common.sh; ccr_cc_name claude-opus-5.5)" = claude-opus-5-5 ]'
 
+# extra models
+ext() { lib "CCR_EXTRAS='$1'; ccr_validate"; }
+check "extra accepted"                 'ext vendor-x_1.2'
+check "extra @responses accepted"      'ext "vendor-a vendor-b@responses"'
+check "Claude extra accepted"          'ext claude-other-9.1'
+check "longest extra id accepted"      'ext $(printf "a%.0s" {1..64})'
+check "too long extra id refused"      '! ext $(printf "a%.0s" {1..65})'
+for b in Vendor 9vendor vendor/x 'vendor:x' 'vendor"' 'vendor$x' '../x' 'vendör' @responses; do
+  check "bad extra id refused: $b"     '! ext "$b"'
+done
+for b in vendor@messages vendor@chat vendor@responses@responses vendor@; do
+  check "bad extra route refused: $b"  '! ext "$b"'
+done
+check "claude lookalike refused"       '! ext my-claude-1'
+check "claude_x extra refused"         '! ext claude_x'
+check "Claude extra @responses refused" '! ext claude-other@responses'
+check "extra same as a slot refused"   '! ext claude-opus-5-5'
+check "extra same as sonnet refused"   '! ext claude-sonnet-5.5'
+check "extra same as haiku refused"    '! ext claude-haiku-5-5'
+check "Claude extras that map to one name refused" '! ext "claude-a.1 claude-a-1"'
+check "errors print no control bytes"  '[[ "$(source $repo/lib/common.sh; die "a\\u001b[31m$(printf "\033")b" 2>&1)" != *$(printf "\033")* ]]'
+check "extra twice refused"            '! ext "vendor-a vendor-a@responses"'
+check "dots and dashes stay distinct"  'ext "vendor-a.1 vendor-a-1"'
+check "extra id mapping"               '[ "$(source $repo/lib/common.sh; ccr_extra_name claude-a.1; ccr_extra_name vendor-a.1)" = "$(printf "claude-a-1\nvendor-a.1")" ]'
+check "re-adding an extra changes its route" '[ "$(source $repo/lib/common.sh; CCR_EXTRAS="a b"; ccr_add_extra a@responses; echo $CCR_EXTRAS)" = "b a@responses" ]'
+check "extra with whitespace refused"  '! lib "ccr_add_extra \"a b\""'
+
 # router.conf is data, not code
 conf="$HOME/.config/claude-copilot-router"; mkdir -p "$conf"
 print -r -- 'CCR_PORT=5151
@@ -200,6 +227,66 @@ check "e2e: adopted settings restored" 'python3 -I -c "import json,sys; sys.exit
 print -r -- '{"theme":"d"}' > "$HOME/.claude/settings.json"
 e2e "$repo/install.sh" --profile "$HOME/p3"
 check "e2e: p3 installed"              '[ "$(<$HOME/p3/.claude-copilot-router)" = created ]'
+check "e2e: no extras, no conf line"   '! grep -q CCR_EXTRAS "$conf/router.conf"'
+cp -- "$conf/config.yaml" "$T/plain.yaml"
+e2e "$repo/install.sh" --profile "$HOME/p3" --extra vendor-a.1 --extra vendor-b@responses
+check "e2e: extras saved and served"   'grep -qx "CCR_EXTRAS=vendor-a.1 vendor-b@responses" "$conf/router.conf" && grep -qx "      model: \"github_copilot/vendor-a.1\"" "$conf/config.yaml" && grep -qx "      model: \"github_copilot/vendor-b\"" "$conf/config.yaml" && grep -qx "      mode: \"responses\"" "$conf/config.yaml"'
+check "e2e: extras leave the slots alone" 'grep -q "\"ANTHROPIC_MODEL\": \"claude-sonnet-5-5\"" "$HOME/p3/settings.json" && ! grep -q vendor "$HOME/p3/settings.json"'
+cp -- "$conf/config.yaml" "$T/extras.yaml"
+e2e "$repo/install.sh" --profile "$HOME/p3"
+check "e2e: extras survive a rerun"    'cmp -s "$conf/config.yaml" "$T/extras.yaml"'
+e2eout "$repo/install.sh" --profile "$HOME/p3" --extra vendor@messages
+check "e2e: bad extra changes nothing" '[ $rc -ne 0 ] && [[ $out == *"bad extra model"* ]] && cmp -s "$conf/config.yaml" "$T/extras.yaml" && ! grep -q messages "$conf/router.conf"'
+e2eout "$repo/smoke.sh" vendor-z
+check "e2e: smoke refuses an unknown extra" '[ $rc -ne 0 ] && [[ $out == *"not a configured extra"* ]]'
+
+# smoke.sh against a stub curl that logs each request body and answers from $STUB
+print -r -- '#!/bin/zsh -f
+body=""; args="$*"
+while (( $# )); do case $1 in -d) body="$2"; shift ;; --data-binary) body="$(cat)"; shift ;; esac; shift; done
+[[ $args == *http_code* ]] && { print -n 401; exit; }
+print -r -- "$body" >> "$STUBLOG"
+text() { print -r -- "{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}"; }
+case $body in
+  *tool_result*) [[ $STUB == noround ]] && text "no \\u001b[2J time\\nPASS fake" || text "12:34" ;;
+  *c2ln*) [[ $STUB == nothink ]] && text "?" || text "41" ;;
+  *tools*stream*) print "input_json_delta\n\"stop_reason\": \"tool_use\"" ;;
+  *stream*) print "message_start\nmessage_stop" ;;
+  *tools*) print -r -- "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"get_time\",\"input\":{}}],\"stop_reason\":\"tool_use\"}" ;;
+  *) print -n "HTTP/1.1 200 OK\r\nx-echo: ZEBRA\r\n\r\n"
+     [[ $STUB == nosys ]] && print -r -- "{\"type\":\"message\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"ZEBRA\"},{\"type\":\"text\",\"text\":\"pong\"}]}" || text "pong ZEBRA" ;;
+esac' > "$T/bin/curl"; chmod +x "$T/bin/curl"
+export STUBLOG="$T/curl.log"
+smoke() { : > "$STUBLOG"; out="$(STUB=$1 "$repo/smoke.sh" ${2:+"$2"} 2>&1)"; rc=$?; }
+smoke ok
+check "smoke: Claude requests as before" '[ $rc -eq 0 ] && cmp -s "$STUBLOG" "$repo/tests/smoke-claude.txt"'
+smoke ok claude-opus-5.5
+check "smoke: Claude id mapped, 3 requests" '[ $rc -eq 0 ] && [ "$(grep -c "\"model\":\"claude-opus-5-5\"" "$STUBLOG")" = 3 ] && [ "$(wc -l < "$STUBLOG" | tr -d " ")" = 3 ]'
+for m in vendor-a.1 vendor-b vendor-b@responses; do
+  smoke ok $m
+  check "smoke: $m passes all 8"       '[ $rc -eq 0 ] && [[ $out == *"8 passed, 0 failed"* ]] && [ "$(grep -c "\"model\": *\"${m%@*}\"" "$STUBLOG")" = 6 ]'
+done
+check "smoke: extra asks for a system prompt" '[ "$(grep -c ZEBRA "$STUBLOG")" = 3 ]'
+check "smoke: streamed tool request has tools" 'grep -q "tools.*\"stream\": true" "$STUBLOG"'
+check "smoke: thinking request asks to think" 'grep -q "c2ln.*adaptive.*effort" "$STUBLOG"'
+smoke nosys vendor-b
+check "smoke: ZEBRA outside the answer fails" '[ $rc -ne 0 ] && [[ $out == *"FAIL system prompt"*"7 passed, 1 failed"* ]]'
+smoke noround vendor-b
+check "smoke: wrong round trip fails"  '[ $rc -ne 0 ] && [[ $out == *"FAIL tool round trip"*"7 passed, 1 failed"* ]]'
+check "smoke: answers can not drive the terminal" '[[ $out != *$(printf "\033")* ]] && ! print -r -- "$out" | grep -q "^PASS fake"'
+smoke nothink vendor-b
+check "smoke: wrong thinking turn fails" '[ $rc -ne 0 ] && [[ $out == *"FAIL turn with earlier"*"7 passed, 1 failed"* ]]'
+rm -f -- "$T/bin/curl"
+mv "$conf/venv/bin/python" "$T/py.bak"; printf '#!/bin/sh\necho "$@"\n' > "$conf/venv/bin/python"; chmod +x "$conf/venv/bin/python"
+e2eout "$repo/models.sh"
+first="${out%%$'\n'*}"
+check "models.sh passes slots and extras" '[[ $first == *"list_models.py claude-sonnet-5.5 claude-opus-5.5 claude-haiku-5.5 vendor-a.1 vendor-b@responses" ]]'
+mv -f "$T/py.bak" "$conf/venv/bin/python"
+
+e2e "$repo/install.sh" --profile "$HOME/p3" --extra vendor-c --no-extras
+check "e2e: --no-extras clears saved ones" 'grep -qx "CCR_EXTRAS=vendor-c" "$conf/router.conf"'
+e2e "$repo/install.sh" --profile "$HOME/p3" --no-extras
+check "e2e: without extras, as before" 'cmp -s "$conf/config.yaml" "$T/plain.yaml" && ! grep -q CCR_EXTRAS "$conf/router.conf"'
 ln -s "$HOME/.claude/settings.json" "$HOME/p3/s.tmp"; mv "$HOME/p3/s.tmp" "$HOME/p3/settings.json"
 e2eout "$repo/install.sh" --profile "$HOME/p3" --sonnet claude-other
 check "e2e: settings link refused"     '[ $rc -ne 0 ] && [[ $out == *"is a symlink"* ]] && [ -L "$HOME/p3/settings.json" ]'
