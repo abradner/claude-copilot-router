@@ -180,7 +180,7 @@ started outside it (cron, launchd) still use your normal profile and account.
 
 - Claude models: streaming, tool use and effort go to Copilot's native `/v1/messages`. Thinking and
   effort survive only for Claude ids the pinned LiteLLM knows; for one it doesn't, it drops them and says so in its
-  log. The proxy does **not**
+  log. By default the proxy does **not**
   forward Claude Code's own `anthropic-beta` header; it sends only the beta values LiteLLM infers from the request.
 - `./install.sh --forward-headers`, then restarting `./run.sh`, forwards it for the Claude models (never for other
   models). It also forwards `x-app`, the Claude Code session id and any other client header starting `x-`, except
