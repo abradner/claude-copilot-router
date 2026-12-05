@@ -288,11 +288,11 @@ litellm_settings:
   drop_params: false
 """
 
-    def config(self, *extras):
+    def config(self, *extras, forward="0"):
         d = tempfile.mkdtemp(prefix="ccr-test.")
         self.addCleanup(shutil.rmtree, d)
         dest = os.path.join(d, "config.yaml")
-        sm.config(dest, *MODELS, *extras)
+        sm.config(dest, *MODELS, forward, *extras)
         with open(dest) as f:
             return f.read()
 
@@ -309,6 +309,13 @@ litellm_settings:
         self.assertIn(added, got)
         self.assertEqual(got.replace(added, ""),
                          self.DEFAULT + "  disable_copilot_system_to_assistant: true\n")
+
+    def test_forwarding_covers_claude_models_only(self):
+        got = self.config("vendor-a", "claude-other-9.1", forward="1")
+        _, _, names = got.partition("    forward_client_headers_to_llm_api:\n")
+        self.assertEqual(names, "".join(f'      - "{n}"\n' for n in (
+            "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-other-9-1")))
+        self.assertNotIn("forward", got.partition("litellm_settings:")[0])
 
     def test_claude_extra_is_served_like_a_slot(self):
         got = self.config("claude-other-9.1")

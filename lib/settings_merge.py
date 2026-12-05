@@ -14,8 +14,9 @@ the proxy key is referenced by path only (apiKeyHelper reads it at run time).
 
 Files the router writes are never symlinks: it refuses rather than write through a link, so a
 profile's settings.json linked to ~/.claude/settings.json can never change the main profile.
-  config  DEST SONNET OPUS HAIKU [EXTRA...]         write the LiteLLM proxy config.yaml; EXTRA is
-                                                    a Copilot id or ID@responses
+  config  DEST SONNET OPUS HAIKU FORWARD [EXTRA...] write the LiteLLM proxy config.yaml; EXTRA is
+                                                    a Copilot id or ID@responses. FORWARD 1 sends
+                                                    client headers on for the Claude models
   share   SRC DEST STATE                            copy hooks/statusLine/outputStyle from SRC
                                                     (SRC is only read, never modified)
   unshare DEST STATE                                undo `share`, restoring earlier values
@@ -194,7 +195,7 @@ def unkit(dest, state, keypath, url):
         save(dest, s)
 
 
-def config(dest, sonnet, opus, haiku, *extras):
+def config(dest, sonnet, opus, haiku, forward="0", *extras):
     lines = ["# Written by claude-copilot-router install.sh; change models with install.sh flags.",
              "model_list:"]
     for cid in dict.fromkeys((sonnet, opus, haiku)):
@@ -202,9 +203,11 @@ def config(dest, sonnet, opus, haiku, *extras):
                   "    litellm_params:",
                   f"      model: github_copilot/{cid}"]
     translated = False
+    claude = list(dict.fromkeys(map(cc_name, (sonnet, opus, haiku))))
     for extra in extras:
         cid, _, route = extra.partition("@")
         if cid.startswith("claude-"):
+            claude.append(cc_name(cid))
             lines += [f"  - model_name: {json.dumps(cc_name(cid))}",
                       "    litellm_params:",
                       f"      model: {json.dumps('github_copilot/' + cid)}"]
@@ -224,6 +227,11 @@ def config(dest, sonnet, opus, haiku, *extras):
     if translated:
         # Otherwise LiteLLM turns the system prompt into an assistant message for these models.
         lines.append("  disable_copilot_system_to_assistant: true")
+    if forward == "1":
+        # Claude models only, never general_settings: on /chat/completions LiteLLM would replace
+        # Copilot's own headers with the forwarded ones.
+        lines += ["  model_group_settings:", "    forward_client_headers_to_llm_api:"]
+        lines += [f"      - {json.dumps(name)}" for name in claude]
     lines.append("")
     write_atomic(dest, "\n".join(lines))
 

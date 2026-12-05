@@ -101,6 +101,7 @@ on the next run. (All router state lives under `$XDG_CONFIG_HOME/claude-copilot-
 | `--main sonnet\|opus\|haiku` | `sonnet` | model Claude Code starts on |
 | `--extra ID` | none | also serve another Copilot model, [below](#other-models-experimental). Repeatable; added to the saved ones |
 | `--no-extras` | | drop the saved extras (those passed on the same command line are kept, so to remove one: `--no-extras --extra` each one to keep) |
+| `--forward-headers` / `--no-forward-headers` | off | send Claude Code's own headers on to Copilot, for Claude models only, below |
 | `--link-from DIR` | | share an existing setup, below |
 | `--no-hooks` | | with `--link-from`: link only, don't copy hooks (ignored otherwise) |
 | `--unlink` | | undo `--link-from` |
@@ -179,13 +180,18 @@ started outside it (cron, launchd) still use your normal profile and account.
 
 - Claude models: streaming, tool use and effort go to Copilot's native `/v1/messages`. Thinking and
   effort survive only for Claude ids the pinned LiteLLM knows; for one it doesn't, it drops them and says so in its
-  log. The proxy does **not**
+  log. By default the proxy does **not**
   forward Claude Code's own `anthropic-beta` header; it sends only the beta values LiteLLM infers from the request.
+- `./install.sh --forward-headers`, then restarting `./run.sh`, forwards it for the Claude models (never for other
+  models). It also forwards `x-app`, the Claude Code session id and any other client header starting `x-`, except
+  the proxy key and `x-stainless-*`. So Copilot can see that the client is Claude Code, while the rest of the
+  request still says Copilot Chat. Off by default. Not tested against Copilot: if it answers `400` naming a beta,
+  turn it off again with `--no-forward-headers`.
 - **WebSearch** doesn't work (Copilot doesn't run server-side web search). WebFetch does.
 - **Auto mode** works, with Claude Code's own classifier requests: they go through the proxy and
   use Copilot quota. Its no-charge server-side checks need an upstream that accepts Anthropic's
   `safeguards` request field together with its beta header. They don't work through this router (the header isn't
-  forwarded; whether Copilot would accept the pair is untested), so the profile sets
+  forwarded by default; whether Copilot would accept the pair is untested), so the profile sets
   `CLAUDE_CODE_AUTO_MODE_SERVER=0`. That also stops the "this session isn't eligible" notice,
   which otherwise holds the first checked action until you press Enter. Claude Code calls the
   variable temporary; if a release drops it, expect the notice back.
